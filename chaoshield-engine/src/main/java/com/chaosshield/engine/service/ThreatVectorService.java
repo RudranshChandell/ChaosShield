@@ -3,52 +3,48 @@ package com.chaosshield.engine.service;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.HashMap;
-import java.util.Map;
 
 @Service
 public class ThreatVectorService {
 
     private final StringRedisTemplate redisTemplate;
+    private final OllamaEmbeddingService embeddingService;
 
-    public ThreatVectorService(StringRedisTemplate redisTemplate) {
+    public ThreatVectorService(StringRedisTemplate redisTemplate, OllamaEmbeddingService embeddingService) {
         this.redisTemplate = redisTemplate;
+        this.embeddingService = embeddingService;
     }
 
     /**
-     * Converts a text attack type into a mock 4D coordinate map
-     * and saves it into our Redis AI Vector Index.
+     * Converts a threat description into a 768D AI vector
+     * and saves it into Redis.
      */
     public void convertAndSaveThreat(String eventId, String attackType) {
-        // 1. Assign coordinates based on the type of attack (4 Dimensions)
-        float[] coordinates = switch (attackType) {
-            case "DATA_EXFILTRATION" -> new float[]{0.9f, 0.1f, 0.0f, 0.2f};
-            case "BRUTE_FORCE"      -> new float[]{0.1f, 0.8f, 0.4f, 0.0f};
-            case "PRIVILEGE_ESCALATION" -> new float[]{0.3f, 0.3f, 0.9f, 0.1f};
-            default                 -> new float[]{0.0f, 0.0f, 0.0f, 1.0f};
-        };
+        // 1. Generate real 768D coordinates using Ollama
+        float[] coordinates = embeddingService.getEmbedding(attackType);
 
-        // 2. Convert the float array into a raw byte array (Redis requires this format)
+        // 2. Convert float array into bytes (768 * 4 bytes)
         byte[] vectorBytes = new byte[coordinates.length * 4];
         ByteBuffer.wrap(vectorBytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(coordinates);
 
-        // 3. Build the data package for Redis
+        // 3. Save to Redis
         String redisKey = "SecurityEvent:" + eventId;
 
         redisTemplate.execute((RedisCallback<Object>) connection -> {
             byte[] keyBytes = redisKey.getBytes();
 
-            // Save standard text field for filtering
+            // Save text field
             connection.hashCommands().hSet(keyBytes, "attackType".getBytes(), attackType.getBytes());
 
-            // Save the raw AI vector coordinates
+            // Save 768D AI vector
             connection.hashCommands().hSet(keyBytes, "threat_vector".getBytes(), vectorBytes);
 
             return null;
         });
 
-        System.out.println("🚀 Threat " + eventId + " mapped to spatial coordinates and saved to AI Index!");
+        System.out.println("🚀 [AI INDEX] Threat " + eventId + " converted to 768D vector & saved!");
     }
 }
