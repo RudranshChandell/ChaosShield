@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,7 +32,6 @@ public class ThreatSearchService {
     public List<String> scanNeighborhood(String attackDescription) {
         List<String> formattedMatches = new ArrayList<>();
 
-        // 🧠 Real AI Step: Request coordinates from local Ollama model
         float[] searchCoordinates = embeddingService.getEmbedding(attackDescription);
 
         byte[] queryVectorBytes = new byte[searchCoordinates.length * 4];
@@ -53,12 +53,8 @@ public class ThreatSearchService {
                         .add("PARAMS").add("2").add("query_vector").add(queryVectorBytes)
                         .add("DIALECT").add("2");
 
-                ProtocolKeyword searchCommand = new ProtocolKeyword() {
-                    @Override
-                    public byte[] getBytes() { return "FT.SEARCH".getBytes(); }
-                    @Override
-                    public String name() { return "FT.SEARCH"; }
-                };
+                // Fixed: Lambda syntax avoids deprecated name() method call
+                ProtocolKeyword searchCommand = () -> "FT.SEARCH".getBytes(StandardCharsets.UTF_8);
 
                 nativeConn.sync().dispatch(searchCommand, output, args);
                 return output.get();
@@ -67,16 +63,18 @@ public class ThreatSearchService {
             String totalResults = "0";
             List<?> targetRecordsList = null;
 
-            for (int i = 0; i < rawResults.size() - 1; i++) {
-                Object currentItem = rawResults.get(i);
-                if (currentItem instanceof byte[]) {
-                    String dictKey = new String((byte[]) currentItem);
-                    Object nextItem = rawResults.get(i + 1);
+            if (rawResults != null) {
+                for (int i = 0; i < rawResults.size() - 1; i++) {
+                    Object currentItem = rawResults.get(i);
+                    if (currentItem instanceof byte[]) {
+                        String dictKey = new String((byte[]) currentItem);
+                        Object nextItem = rawResults.get(i + 1);
 
-                    if ("total_results".equalsIgnoreCase(dictKey)) {
-                        totalResults = (nextItem instanceof byte[]) ? new String((byte[]) nextItem) : String.valueOf(nextItem);
-                    } else if ("results".equalsIgnoreCase(dictKey) && nextItem instanceof List) {
-                        targetRecordsList = (List<?>) nextItem;
+                        if ("total_results".equalsIgnoreCase(dictKey)) {
+                            totalResults = (nextItem instanceof byte[]) ? new String((byte[]) nextItem) : String.valueOf(nextItem);
+                        } else if ("results".equalsIgnoreCase(dictKey) && nextItem instanceof List) {
+                            targetRecordsList = (List<?>) nextItem;
+                        }
                     }
                 }
             }
@@ -121,6 +119,7 @@ public class ThreatSearchService {
 
         return formattedMatches;
     }
+
     public ThreatEvaluationResult analyzeAndDecide(String attackDescription, AutomatedDefenseService defenseService) {
         float[] queryCoords = embeddingService.getEmbedding(attackDescription);
         byte[] queryVectorBytes = new byte[queryCoords.length * 4];
@@ -139,10 +138,8 @@ public class ThreatSearchService {
                         .add("PARAMS").add("2").add("query_vector").add(queryVectorBytes)
                         .add("DIALECT").add("2");
 
-                ProtocolKeyword searchCommand = new ProtocolKeyword() {
-                    @Override public byte[] getBytes() { return "FT.SEARCH".getBytes(); }
-                    @Override public String name() { return "FT.SEARCH"; }
-                };
+                // Fixed: Lambda syntax avoids deprecated name() method call
+                ProtocolKeyword searchCommand = () -> "FT.SEARCH".getBytes(StandardCharsets.UTF_8);
 
                 nativeConn.sync().dispatch(searchCommand, output, args);
                 return output.get();
@@ -156,7 +153,6 @@ public class ThreatSearchService {
                     Object currentItem = rawResults.get(i);
                     Object nextItem = rawResults.get(i + 1);
 
-                    // Safely check if current element is a byte array before casting
                     if (currentItem instanceof byte[]) {
                         String dictKey = new String((byte[]) currentItem);
 
@@ -193,14 +189,15 @@ public class ThreatSearchService {
                 }
             }
 
-            return defenseService.evaluateThreatScore(lowestScore, matchedAttack);
+            return defenseService.evaluateThreatScore(lowestScore, matchedAttack, attackDescription);
 
         } catch (Exception e) {
             return new ThreatEvaluationResult(
                     ThreatEvaluationResult.DefenseAction.ALLOW_TRAFFIC,
                     1.0,
                     "Unknown",
-                    "Error during evaluation: " + e.getMessage()
+                    "Error during evaluation: " + e.getMessage(),
+                    null
             );
         }
     }
