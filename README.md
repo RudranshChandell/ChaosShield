@@ -1,13 +1,10 @@
-```markdown
-# 🛡️ ChaosShield: Autonomous AI Self-Healing DevSecOps Engine
+🛡️ ChaosShield: Autonomous AI Self-Healing DevSecOps Engine
 
 **ChaosShield** is an autonomous security engine designed for Java Spring Boot microservices. It intercepts application traffic at runtime, detects unhandled security threats (such as XSS and SQL Injection) via event streaming, synthesizes context-aware Java security patches using LLMs, and automatically opens verified GitHub Pull Requests.
 
----
 
 ## 🏗️ Architecture Workflow
 
-```text
 [ Attacker Payload ]
          │
          ▼
@@ -26,7 +23,6 @@
          ▼
 [ GitHub API ] ──► [ Automated PR ] ──► [ GitHub Actions CI/CD ] ──► [ Auto-Merged to main ]
 
-```
 
 ---
 
