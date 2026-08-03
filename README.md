@@ -1,193 +1,418 @@
-# 🛡️ ChaosShield & Target-vulnerable-app 
-## AI-Powered Self-Healing Security Shield & Testbed
+# 🛡️ ChaosShield
+### AI-Powered Self-Healing DevSecOps Security Platform
 
-**Java 21/22** | **Spring Boot 4.x** | **Redis Stack (Vector Search)** | **Apache Kafka** | **Ollama LLMs** | **GitHub API**
-
-ChaosShield (and its companion `Target-vulnerable-app`) represents an advanced, closed-loop AI-driven DevSecOps security ecosystem. It acts as an autonomous threat monitoring, request-filtering, and self-healing system. By combining real-time streaming (Kafka), high-dimensional vector search (Redis RediSearch with HNSW index), local Large Language Models (Ollama), and GitHub orchestration, the ecosystem is capable of not only detecting and blocking threats in-flight but also dynamically writing code fixes, patching running local disks, and automatically submitting security pull requests to fix underlying application vulnerabilities.
+> Autonomous Threat Detection • Vector Search • AI Remediation • GitHub Auto PR • Runtime Self-Healing
 
 ---
 
-## 🚀 Core Features
+## 📖 Overview
 
-### 🛡️ ChaosShield Security Engine Capabilities
-* **Vector-Based Threat Indexing:** Initializes an HNSW vector index (`threat_index`) in Redis on boot via `RedisConfig`. It automatically processes attack descriptions into 768-dimensional embeddings using a local Ollama instance running the `nomic-embed-text` model.
-* **Inline Request Interception & Blocking:** Utilizes `ThreatDefenseFilter` to inspect query parameters in real time. Incoming inputs are vectorized and matched against stored threat vectors using K-Nearest Neighbors (KNN) search. Requests with a similarity score below a critical threshold (e.g., 0.38 cosine distance) are instantly blocked (`HTTP 403 Forbidden`).
-* **Real-time Streaming Analytics:** Consumes runtime traffic logs and container security notifications from Apache Kafka topics (`traffic-logs`, `runtime-errors`, `k8s-security-events`, `security-logs`) using custom consumers (`KafkaConsumerService`, `SecurityEventConsumer`, and `ThreatKafkaConsumer`).
-* **Automated LLM Patch Generation:** When critical threats or runtime failures are detected, it invokes a local Ollama instance (using the `llama3` model) via `AutoRemediationService` to construct syntactically correct Spring Security filter rule changes or Java controller sanitization patches.
-* **Autonomous GitHub Pull Request Remediation:** Integrates with the GitHub REST API through `GitHubService` to automatically create a unique fix branch, commit the AI-generated code patch, and open a Pull Request against the target application's main branch.
-* **Process Watchdog & Live Local Repair:** Spawns and monitors the Target App build process dynamically via `SystemRunnerService`. If a compilation crash is detected, it parses the standard output error logs to isolate the broken file, prompts Ollama to fix the compilation error, overwrites the code on the local disk instantly for immediate recovery, and raises a corresponding GitHub PR in parallel.
-* **Attack Simulation Engine:** Incorporates a scheduled `ThreatSimulator` that automatically broadcasts mock Kubernetes/container data exfiltration alerts to Kafka every 5 seconds, providing a continuous traffic simulation for security audits.
+**ChaosShield** is an AI-powered autonomous security platform designed to detect, analyze, block, and remediate security threats in real time.
 
-### 🎯 Target Vulnerable Application Capabilities
-* **Vulnerable Mock Endpoint:** Exposes a user search endpoint (`GET /api/v1/users/search`) in `VulnerableUserController` designed with basic regex keyword sanitation to serve as a target for injection testing.
-* **Real-time Traffic Telemetry:** Forwards every incoming search query payload to the `traffic-logs` Kafka topic using `KafkaProducerService` for asynchronous inspection by ChaosShield.
-* **Automated Runtime Crash Telemetry:** Includes a `GlobalExceptionHandler` that intercepts all unhandled controller exceptions, serializes stack trace details, and broadcasts them to the `runtime-errors` Kafka topic, triggering the self-healing remediation workflow.
+The project works together with its companion application **Target-vulnerable-app**, creating a closed-loop DevSecOps ecosystem capable of:
 
----
+- Detecting malicious requests
+- Blocking attacks using vector similarity search
+- Monitoring runtime failures
+- Generating AI-powered security patches
+- Repairing local source code automatically
+- Creating GitHub Pull Requests with generated fixes
 
-## 🛠️ Technical Stack
-
-### Backend & Core Engines
-* **Core Systems:** Java 22 (ChaosShield Engine), Java 21 (Target Vulnerable App)
-* **Framework:** Spring Boot 4.1.0 (with Maven build tool)
-* **JSON Processing:** Jackson Databind (for parsing HTTP and Kafka payloads)
-
-### AI & Vector Search Database
-* **Vector Search & Caching:** Redis Stack (runs RediSearch module for HNSW index, Cosine distance metric)
-* **Local AI Models:** Ollama service
-  * `nomic-embed-text` (for generating 768-dimension coordinate embeddings)
-  * `llama3` (for code patching, self-healing, and compilation recovery text generation)
-
-### Real-Time Streaming & Messaging
-* **Broker:** Apache Kafka (runs inside Docker infrastructure)
-* **Java Driver:** Spring-Kafka (utilizing JSON serialization templates and multi-topic consumers)
-
-### Orchestration & Infrastructure
-* **Docker Containerization:** Docker Compose spawning Kafka, Kafka-UI, and Redis Stack
-* **Continuous Remediation Client:** Spring REST Template integrated with GitHub API
-* **Watchdog Process Runner:** OS-level ProcessBuilder capturing Maven console streams
+The platform combines **Spring Boot**, **Redis Stack Vector Search**, **Apache Kafka**, **Ollama LLMs**, and the **GitHub REST API** into a fully automated security workflow.
 
 ---
 
-## 📂 Project Architecture
+# 🚀 Architecture
 
-The workspace is organized into two primary project folders representing the security coordinator (`ChaosShield`) and the monitored target service (`Target-vulnerable-app`):
+```
+                     Incoming HTTP Requests
+                               │
+                               ▼
+                  ThreatDefenseFilter
+                               │
+            ┌──────────────────┴──────────────────┐
+            │                                     │
+      Safe Request                         Suspicious Request
+            │                                     │
+            ▼                                     ▼
+     Target Application                 Redis Vector Search
+                                                │
+                                    Similar Threat Found?
+                                         │
+                           ┌─────────────┴─────────────┐
+                           │                           │
+                         NO                           YES
+                           │                           │
+                           ▼                           ▼
+                    Allow Request              Block Request (403)
+                                                    │
+                                                    ▼
+                                           Kafka Security Event
+                                                    │
+                                                    ▼
+                                          Auto Remediation
+                                                    │
+                                                    ▼
+                                         Ollama (Llama3)
+                                                    │
+                                                    ▼
+                                       Generate Java Patch
+                                                    │
+                                                    ▼
+                                         GitHub Pull Request
+```
 
-### Directory Structure
-```text
-ChaosShield/
-├── chaosshield-infra/                # Local dev containers orchestration
-│   └── docker-compose.yml              # Orchestrates Kafka, Kafka-UI, and Redis Stack
-└── chaoshield-engine/                # Spring Boot Security Coordinator (Port 8080)
-    ├── pom.xml                       # Java 22 & Spring Boot 4.1.0 dependencies
-    └── src/main/java/
-        └── com/chaosshield/engine/
-            ├── EngineApplication.java   # App entrypoint; spawns watchdog monitoring thread
-            ├── config/
-            │   ├── DataSeeder.java      # Pre-seeds known SQLi/exfiltration signatures into Redis
-            │   └── RedisConfig.java     # Configures HNSW Vector index on startup
-            ├── consumer/
-            │   ├── SecurityEventConsumer.java # Vectorizes and saves k8s events to Redis
-            │   └── ThreatKafkaConsumer.java   # Evaluates general security logs via KNN
-            ├── controller/
-            │   ├── GitHubTestController.java  # Rest endpoint to manually trigger GitHub PRs
-            │   └── ThreatController.java      # REST APIs for threat evaluation & vector KNN searches
-            ├── entity/
-            │   └── SecurityEventDocument.java # Redis hash schema definition for events
-            ├── filter/
-            │   └── ThreatDefenseFilter.java   # In-line HTTP filter performing request drops
-            ├── model/
-            │   ├── ContainerSecurityEvent.java # DTO for mock container metrics
-            │   └── ThreatEvaluationResult.java # DTO for blocking & patching decisions
-            ├── producer/
-            │   └── ThreatSimulator.java       # Emits simulated attacks to Kafka
-            ├── repository/
-            │   └── SecurityEventRepository.java # CRUD operations mapping Spring Data Redis
-            └── service/
-                ├── AutomatedDefenseService.java # Threshold manager (decides BLOCK/AUDIT/ALLOW)
-                ├── AutoRemediationService.java # Queries Ollama to write patch instructions
-                ├── GitHubService.java          # Branches, commits, and opens PRs on GitHub
-                ├── KafkaConsumerService.java   # Self-healing handler for runtime-errors and traffic logs
-                ├── OllamaEmbeddingService.java # Generates 768D embeddings & handles mock patches
-                ├── SystemRunnerService.java    # Spawns Target App, parses compile errors, patches local disks
-                └── ThreatVectorService.java    # Saves float arrays into Redis hashes
-Target-vulnerable-app/                # Monitored Target Application (Port 8081)
-├── pom.xml                       # Java 21 & Spring Boot 4.1.0 dependencies
-└── src/main/
-    └── java/com/targetapp/Target_vulnerable_app/
-        ├── TargetVulnerableAppApplication.java # Target App entrypoint
-        ├── GlobalExceptionHandler.java          # Catches exceptions, publishes stack traces to Kafka
-        ├── config/
-        │   └── KafkaProducerConfig.java        # Spring Kafka setup properties
-        ├── controller/
-        │   └── VulnerableUserController.java   # HTTP search controller publishing to traffic-logs
-        └── service/
-            └── KafkaProducerService.java       # Sends search strings to Kafka topic
-    └── resources/
-        └── application.properties              # Defines Port (8081) and local Kafka addresses
-⚙️ Setup & Installation
-Prerequisites
-Java Development Kit (JDK): JDK 21 (for Target App) and JDK 22 (for ChaosShield Engine)
+---
 
-Docker & Docker Compose: Installed and running locally
+# ✨ Core Features
 
-Ollama: Running locally on port 11434 with the models pre-loaded:
+## 🛡️ Threat Detection
 
-Bash
+- Vector similarity based attack detection
+- 768-dimensional embeddings
+- Redis HNSW vector indexing
+- Real-time KNN search
+- HTTP request interception
+- Automatic malicious request blocking
+
+---
+
+## 🤖 AI Self-Healing
+
+- Runtime crash monitoring
+- AI-generated Java patches
+- Spring Security filter generation
+- Controller sanitization
+- Automatic compilation recovery
+- Local disk patching
+
+---
+
+## 📡 Event Streaming
+
+Consumes multiple Kafka topics:
+
+- traffic-logs
+- runtime-errors
+- security-logs
+- k8s-security-events
+
+Provides real-time security analytics and autonomous remediation.
+
+---
+
+## 🐙 GitHub Automation
+
+Automatically:
+
+- Creates security branches
+- Commits generated fixes
+- Opens Pull Requests
+- Preserves original code history
+
+---
+
+## 🔄 Process Watchdog
+
+ChaosShield continuously monitors the target application.
+
+If compilation fails:
+
+1. Reads Maven console output
+2. Identifies broken source file
+3. Sends error to Ollama
+4. Generates corrected Java code
+5. Rewrites local source
+6. Restarts application
+7. Creates GitHub PR
+
+---
+
+# 🎯 Target Vulnerable Application
+
+The companion application intentionally contains vulnerable endpoints for testing.
+
+Features include:
+
+- Mock vulnerable REST API
+- Runtime exception telemetry
+- Kafka event publishing
+- Injection testing endpoint
+- Security sandbox
+
+---
+
+# 🛠 Technology Stack
+
+## Backend
+
+- Java 22
+- Java 21
+- Spring Boot 4.x
+- Maven
+
+## AI
+
+- Ollama
+- llama3
+- nomic-embed-text
+
+## Database
+
+- Redis Stack
+- RediSearch
+- HNSW Vector Index
+
+## Messaging
+
+- Apache Kafka
+- Spring Kafka
+
+## DevOps
+
+- Docker
+- Docker Compose
+- GitHub REST API
+
+---
+
+# 📂 Project Structure
+
+```
+ChaosShield
+│
+├── chaosshield-infra
+│   └── docker-compose.yml
+│
+├── chaosshield-engine
+│   ├── config
+│   ├── consumer
+│   ├── controller
+│   ├── entity
+│   ├── filter
+│   ├── model
+│   ├── producer
+│   ├── repository
+│   └── service
+│
+└── Target-vulnerable-app
+    ├── controller
+    ├── service
+    ├── config
+    └── resources
+```
+
+---
+
+# ⚙️ Prerequisites
+
+Install the following:
+
+- JDK 21
+- JDK 22
+- Docker Desktop
+- Docker Compose
+- Maven
+- Ollama
+
+Download required AI models:
+
+```bash
 ollama pull nomic-embed-text
 ollama pull llama3
-1. Infrastructure Bootup
-Navigate to the infrastructure directory inside ChaosShield and start Redis Stack and Kafka containers:
+```
 
-PowerShell
-cd d:\Github\ChaosShield\chaosshield-infra
+---
+
+# 🚀 Installation
+
+## 1. Clone Repository
+
+```bash
+git clone https://github.com/yourusername/ChaosShield.git
+```
+
+---
+
+## 2. Start Infrastructure
+
+```bash
+cd chaosshield-infra
 docker-compose up -d
-This spawns:
+```
 
-Kafka Broker: localhost:9092
+Services:
 
-Kafka-UI: http://localhost:8085 (for verifying message topics)
+| Service | Port |
+|---------|------|
+| Kafka | 9092 |
+| Kafka UI | 8085 |
+| Redis Stack | 6379 |
+| Redis Insight | 8001 |
 
-Redis Stack: localhost:6379 (with password: chaosshieldpass)
+---
 
-Redis Insight Dashboard: http://localhost:8001 (to visualize vector hashes)
+## 3. Configure GitHub
 
-2. Configure Environment Properties
-Open application.properties inside the ChaosShield engine directory and configure your GitHub developer options:
+Update:
 
-Properties
-github.token=your_github_personal_access_token
-github.owner=your_github_username
+```
+application.properties
+```
+
+```properties
+github.token=YOUR_TOKEN
+github.owner=YOUR_USERNAME
 github.repo=Target-vulnerable-app
-(Ensure that the token has permissions to write files and create branches/Pull Requests in your fork of Target-vulnerable-app)
+```
 
-3. Running ChaosShield Engine
-Navigate to the engine directory and start the Spring Boot project using Maven:
+---
 
-PowerShell
-cd d:\Github\ChaosShield\chaoshield-engine
+## 4. Run ChaosShield
+
+```bash
+cd chaoshield-engine
+
 mvn spring-boot:run
-On startup, ChaosShield will:
+```
 
-Initialize the 768D vector schema in Redis.
+ChaosShield automatically:
 
-Generate embeddings and seed initial test threat vectors.
+- Creates vector index
+- Seeds attack database
+- Starts Target Application
+- Launches monitoring threads
+- Begins Kafka consumption
 
-Automatically execute SystemRunnerService, which invokes mvn spring-boot:run to compile and launch Target-vulnerable-app on port 8081 in a background thread.
+---
 
-Begin monitoring console compilation logs and streaming channels.
+# 📡 API Reference
 
-🗺️ API Endpoints Reference
-🛡️ ChaosShield Engine APIs (chaosshield-engine - Port 8080)
-🔍 Threat Diagnostics & Evaluation (/api/threats)
-GET /api/threats/search?type={vector_description}
+## Threat Search
 
-Description: Computes the embedding of the input search query string and retrieves the top 3 closest threat patterns stored in Redis.
+```
+GET /api/threats/search?type={description}
+```
 
-GET /api/threats/evaluate?prompt={input_query}
+Returns nearest attack vectors.
 
-Description: Performs a 1-KNN search, calculates the similarity score, and triggers self-healing patches if the distance is below the threshold. Returns the complete JSON action layout.
+---
 
-🐙 Integration Testing (/api/test/github)
+## Threat Evaluation
+
+```
+GET /api/threats/evaluate?prompt={text}
+```
+
+Returns
+
+- Similarity score
+- Threat classification
+- AI remediation decision
+
+---
+
+## GitHub Test
+
+```
 GET /api/test/github/pr
+```
 
-Description: Mock trigger that forces GitHubService to create a new branch on GitHub, commit a sanitized version of VulnerableUserController.java, and submit a security Pull Request.
+Creates a mock Pull Request.
 
-🎯 Target Application APIs (target-vulnerable-app - Port 8081)
-👥 Application Features (/api/v1/users)
-GET /api/v1/users/search?query={search_string}
+---
 
-Description: Sanitizes the input string and logs the search query payload to the traffic-logs Kafka topic.
+## Target Application
 
-🤝 Contribution Guidelines
-We welcome contributions to strengthen this automated DevSecOps self-healing sandbox!
+```
+GET /api/v1/users/search?query={text}
+```
 
-Fork the repositories (ChaosShield and Target-vulnerable-app).
+Publishes search payload to Kafka for inspection.
 
-Create your feature branch (git checkout -b feature/AmazingSecurityControl).
+---
 
-Commit your additions (git commit -m 'Add LLM prompt guardrails to auto-patching').
+# 🔄 Security Workflow
 
-Push to the branch (git push origin feature/AmazingSecurityControl).
+```text
+User Request
+      │
+      ▼
+ThreatDefenseFilter
+      │
+      ▼
+Redis Vector Search
+      │
+      ▼
+Threat Found?
+      │
+ ┌────┴────┐
+ │         │
+NO        YES
+ │         │
+ ▼         ▼
+Allow   Block (403)
+             │
+             ▼
+      Kafka Event
+             │
+             ▼
+      Ollama AI Patch
+             │
+             ▼
+    Local Code Repair
+             │
+             ▼
+    GitHub Pull Request
+```
 
-Open a Pull Request.
+---
+
+# 📈 Future Enhancements
+
+- Kubernetes Operator
+- Prometheus Metrics
+- Grafana Dashboards
+- Multi-model AI Support
+- RAG Knowledge Base
+- CVE Intelligence Integration
+- Multi-language Patch Generation
+- Cloud Deployment Support
+
+---
+
+# 🤝 Contributing
+
+Contributions are welcome!
+
+```bash
+Fork the repository
+
+Create a feature branch
+
+git checkout -b feature/NewFeature
+
+Commit changes
+
+git commit -m "Add new feature"
+
+Push
+
+git push origin feature/NewFeature
+
+Open a Pull Request
+```
+
+---
+
+# 📄 License
+
+Distributed under the MIT License.
+
+See the **LICENSE** file for details.
+
+---
+
+# ⭐ If you found this project useful...
+
+Give it a ⭐ on GitHub and help support AI-powered DevSecOps research!
