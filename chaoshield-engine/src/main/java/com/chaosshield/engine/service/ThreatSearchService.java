@@ -7,6 +7,9 @@ import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.output.ArrayOutput;
 import io.lettuce.core.protocol.CommandArgs;
 import io.lettuce.core.protocol.ProtocolKeyword;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -20,45 +23,30 @@ import java.util.List;
 @Service
 public class ThreatSearchService {
 
+    private static final Logger log = LoggerFactory.getLogger(ThreatSearchService.class);
+    private static final ProtocolKeyword FT_SEARCH_COMMAND = () -> "FT.SEARCH".getBytes(StandardCharsets.UTF_8);
+
     private final StringRedisTemplate redisTemplate;
     private final OllamaEmbeddingService embeddingService;
+    private final String indexName;
 
-    public ThreatSearchService(StringRedisTemplate redisTemplate, OllamaEmbeddingService embeddingService) {
+    public ThreatSearchService(
+            StringRedisTemplate redisTemplate,
+            OllamaEmbeddingService embeddingService,
+            @Value("${chaosshield.redis.index-name:threat_index}") String indexName) {
         this.redisTemplate = redisTemplate;
         this.embeddingService = embeddingService;
+        this.indexName = indexName;
     }
 
-    @SuppressWarnings("unchecked")
     public List<String> scanNeighborhood(String attackDescription) {
         List<String> formattedMatches = new ArrayList<>();
+        byte[] queryVectorBytes = toLittleEndianBytes(embeddingService.getEmbedding(attackDescription));
 
-        float[] searchCoordinates = embeddingService.getEmbedding(attackDescription);
-
-        byte[] queryVectorBytes = new byte[searchCoordinates.length * 4];
-        ByteBuffer.wrap(queryVectorBytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(searchCoordinates);
-
-        System.out.println("🔍 [AI RADAR] Querying index grid for matches closest to: " + attackDescription);
+        log.debug("Querying vector index '{}' for top 3 matches", indexName);
 
         try {
-            List<Object> rawResults = redisTemplate.execute((RedisCallback<List<Object>>) connection -> {
-                RedisAsyncCommandsImpl<byte[], byte[]> lettuceCommands =
-                        (RedisAsyncCommandsImpl<byte[], byte[]>) connection.getNativeConnection();
-
-                StatefulRedisConnection<byte[], byte[]> nativeConn = lettuceCommands.getStatefulConnection();
-                ArrayOutput<byte[], byte[]> output = new ArrayOutput<>(ByteArrayCodec.INSTANCE);
-
-                CommandArgs<byte[], byte[]> args = new CommandArgs<>(ByteArrayCodec.INSTANCE)
-                        .add("threat_index")
-                        .add("(*)=>[KNN 3 @threat_vector $query_vector]")
-                        .add("PARAMS").add("2").add("query_vector").add(queryVectorBytes)
-                        .add("DIALECT").add("2");
-
-                // Fixed: Lambda syntax avoids deprecated name() method call
-                ProtocolKeyword searchCommand = () -> "FT.SEARCH".getBytes(StandardCharsets.UTF_8);
-
-                nativeConn.sync().dispatch(searchCommand, output, args);
-                return output.get();
-            });
+            List<Object> rawResults = executeKnnSearch(queryVectorBytes, 3);
 
             String totalResults = "0";
             List<?> targetRecordsList = null;
@@ -66,42 +54,42 @@ public class ThreatSearchService {
             if (rawResults != null) {
                 for (int i = 0; i < rawResults.size() - 1; i++) {
                     Object currentItem = rawResults.get(i);
-                    if (currentItem instanceof byte[]) {
-                        String dictKey = new String((byte[]) currentItem);
+                    if (currentItem instanceof byte[] keyBytes) {
+                        String dictKey = new String(keyBytes, StandardCharsets.UTF_8);
                         Object nextItem = rawResults.get(i + 1);
 
                         if ("total_results".equalsIgnoreCase(dictKey)) {
-                            totalResults = (nextItem instanceof byte[]) ? new String((byte[]) nextItem) : String.valueOf(nextItem);
-                        } else if ("results".equalsIgnoreCase(dictKey) && nextItem instanceof List) {
-                            targetRecordsList = (List<?>) nextItem;
+                            totalResults = (nextItem instanceof byte[] valBytes)
+                                    ? new String(valBytes, StandardCharsets.UTF_8)
+                                    : String.valueOf(nextItem);
+                        } else if ("results".equalsIgnoreCase(dictKey) && nextItem instanceof List<?> list) {
+                            targetRecordsList = list;
                         }
                     }
                 }
             }
 
             if (targetRecordsList != null && !targetRecordsList.isEmpty()) {
-                formattedMatches.add("🎯 [RADAR MATCHES] Total Found: " + totalResults);
+                formattedMatches.add("[RADAR MATCHES] Total Found: " + totalResults);
 
                 for (Object recordObj : targetRecordsList) {
-                    if (recordObj instanceof List) {
-                        List<?> recordFields = (List<?>) recordObj;
+                    if (recordObj instanceof List<?> recordFields) {
                         for (int j = 0; j < recordFields.size() - 1; j++) {
                             Object fieldKeyObj = recordFields.get(j);
-                            if (fieldKeyObj instanceof byte[]) {
-                                String fieldKey = new String((byte[]) fieldKeyObj);
+                            if (fieldKeyObj instanceof byte[] fieldKeyBytes) {
+                                String fieldKey = new String(fieldKeyBytes, StandardCharsets.UTF_8);
                                 Object fieldValObj = recordFields.get(j + 1);
 
-                                if ("id".equalsIgnoreCase(fieldKey) && fieldValObj instanceof byte[]) {
-                                    formattedMatches.add("📂 DB Key: " + new String((byte[]) fieldValObj));
-                                } else if ("extra_attributes".equalsIgnoreCase(fieldKey) && fieldValObj instanceof List) {
-                                    List<?> attributes = (List<?>) fieldValObj;
+                                if ("id".equalsIgnoreCase(fieldKey) && fieldValObj instanceof byte[] idBytes) {
+                                    formattedMatches.add("DB Key: " + new String(idBytes, StandardCharsets.UTF_8));
+                                } else if ("extra_attributes".equalsIgnoreCase(fieldKey) && fieldValObj instanceof List<?> attributes) {
                                     for (int k = 0; k < attributes.size() - 1; k += 2) {
                                         Object attrK = attributes.get(k);
                                         Object attrV = attributes.get(k + 1);
-                                        if (attrK instanceof byte[] && attrV instanceof byte[]) {
-                                            String valString = new String((byte[]) attrV);
-                                            if (!valString.contains("?")) {
-                                                formattedMatches.add("   ↳ " + new String((byte[]) attrK) + ": " + valString);
+                                        if (attrK instanceof byte[] attrKeyBytes && attrV instanceof byte[] attrValBytes) {
+                                            String attrName = new String(attrKeyBytes, StandardCharsets.UTF_8);
+                                            if (!"threat_vector".equals(attrName)) {
+                                                formattedMatches.add("   -> " + attrName + ": " + new String(attrValBytes, StandardCharsets.UTF_8));
                                             }
                                         }
                                     }
@@ -111,39 +99,21 @@ public class ThreatSearchService {
                     }
                 }
             } else {
-                formattedMatches.add("⚠️ [RADAR CLEAN] No matching threat profiles found.");
+                formattedMatches.add("[RADAR CLEAN] No matching threat profiles found.");
             }
         } catch (Exception e) {
-            formattedMatches.add("❌ AI Search Error: " + e.getMessage());
+            log.error("AI vector search error: {}", e.getMessage());
+            formattedMatches.add("AI Search Error: " + e.getMessage());
         }
 
         return formattedMatches;
     }
 
     public ThreatEvaluationResult analyzeAndDecide(String attackDescription, AutomatedDefenseService defenseService) {
-        float[] queryCoords = embeddingService.getEmbedding(attackDescription);
-        byte[] queryVectorBytes = new byte[queryCoords.length * 4];
-        ByteBuffer.wrap(queryVectorBytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(queryCoords);
+        byte[] queryVectorBytes = toLittleEndianBytes(embeddingService.getEmbedding(attackDescription));
 
         try {
-            List<Object> rawResults = redisTemplate.execute((RedisCallback<List<Object>>) connection -> {
-                RedisAsyncCommandsImpl<byte[], byte[]> commands =
-                        (RedisAsyncCommandsImpl<byte[], byte[]>) connection.getNativeConnection();
-                StatefulRedisConnection<byte[], byte[]> nativeConn = commands.getStatefulConnection();
-                ArrayOutput<byte[], byte[]> output = new ArrayOutput<>(ByteArrayCodec.INSTANCE);
-
-                CommandArgs<byte[], byte[]> args = new CommandArgs<>(ByteArrayCodec.INSTANCE)
-                        .add("threat_index")
-                        .add("(*)=>[KNN 1 @threat_vector $query_vector]")
-                        .add("PARAMS").add("2").add("query_vector").add(queryVectorBytes)
-                        .add("DIALECT").add("2");
-
-                // Fixed: Lambda syntax avoids deprecated name() method call
-                ProtocolKeyword searchCommand = () -> "FT.SEARCH".getBytes(StandardCharsets.UTF_8);
-
-                nativeConn.sync().dispatch(searchCommand, output, args);
-                return output.get();
-            });
+            List<Object> rawResults = executeKnnSearch(queryVectorBytes, 1);
 
             double lowestScore = 1.0;
             String matchedAttack = "None";
@@ -153,29 +123,27 @@ public class ThreatSearchService {
                     Object currentItem = rawResults.get(i);
                     Object nextItem = rawResults.get(i + 1);
 
-                    if (currentItem instanceof byte[]) {
-                        String dictKey = new String((byte[]) currentItem);
+                    if (currentItem instanceof byte[] keyBytes) {
+                        String dictKey = new String(keyBytes, StandardCharsets.UTF_8);
 
-                        if ("results".equalsIgnoreCase(dictKey) && nextItem instanceof List) {
-                            List<?> resultsList = (List<?>) nextItem;
-                            if (!resultsList.isEmpty() && resultsList.get(0) instanceof List) {
-                                List<?> recordFields = (List<?>) resultsList.get(0);
-
+                        if ("results".equalsIgnoreCase(dictKey) && nextItem instanceof List<?> resultsList) {
+                            if (!resultsList.isEmpty() && resultsList.get(0) instanceof List<?> recordFields) {
                                 for (int j = 0; j < recordFields.size() - 1; j++) {
                                     Object fieldKeyObj = recordFields.get(j);
                                     Object fieldValObj = recordFields.get(j + 1);
 
-                                    if (fieldKeyObj instanceof byte[] && "extra_attributes".equalsIgnoreCase(new String((byte[]) fieldKeyObj)) && fieldValObj instanceof List) {
-                                        List<?> attributes = (List<?>) fieldValObj;
+                                    if (fieldKeyObj instanceof byte[] fieldKeyBytes
+                                            && "extra_attributes".equalsIgnoreCase(new String(fieldKeyBytes, StandardCharsets.UTF_8))
+                                            && fieldValObj instanceof List<?> attributes) {
                                         for (int k = 0; k < attributes.size() - 1; k += 2) {
                                             Object kObj = attributes.get(k);
                                             Object vObj = attributes.get(k + 1);
-                                            if (kObj instanceof byte[] && vObj instanceof byte[]) {
-                                                String attrKey = new String((byte[]) kObj);
-                                                String attrVal = new String((byte[]) vObj);
+                                            if (kObj instanceof byte[] attrKeyBytes && vObj instanceof byte[] attrValBytes) {
+                                                String attrKey = new String(attrKeyBytes, StandardCharsets.UTF_8);
+                                                String attrVal = new String(attrValBytes, StandardCharsets.UTF_8);
 
                                                 if ("__threat_vector_score".equals(attrKey)) {
-                                                    lowestScore = Double.parseDouble(attrVal);
+                                                    lowestScore = parseScore(attrVal, lowestScore);
                                                 } else if ("attackType".equals(attrKey)) {
                                                     matchedAttack = attrVal;
                                                 }
@@ -190,8 +158,8 @@ public class ThreatSearchService {
             }
 
             return defenseService.evaluateThreatScore(lowestScore, matchedAttack, attackDescription);
-
         } catch (Exception e) {
+            log.error("Error during threat evaluation: {}", e.getMessage());
             return new ThreatEvaluationResult(
                     ThreatEvaluationResult.DefenseAction.ALLOW_TRAFFIC,
                     1.0,
@@ -199,6 +167,41 @@ public class ThreatSearchService {
                     "Error during evaluation: " + e.getMessage(),
                     null
             );
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Object> executeKnnSearch(byte[] queryVectorBytes, int topK) {
+        return redisTemplate.execute((RedisCallback<List<Object>>) connection -> {
+            RedisAsyncCommandsImpl<byte[], byte[]> commands =
+                    (RedisAsyncCommandsImpl<byte[], byte[]>) connection.getNativeConnection();
+            StatefulRedisConnection<byte[], byte[]> nativeConn = commands.getStatefulConnection();
+            ArrayOutput<byte[], byte[]> output = new ArrayOutput<>(ByteArrayCodec.INSTANCE);
+
+            CommandArgs<byte[], byte[]> args = new CommandArgs<>(ByteArrayCodec.INSTANCE)
+                    .add(indexName)
+                    .add("(*)=>[KNN " + topK + " @threat_vector $query_vector]")
+                    .add("PARAMS").add("2").add("query_vector").add(queryVectorBytes)
+                    .add("SORTBY").add("__threat_vector_score")
+                    .add("DIALECT").add("2");
+
+            nativeConn.sync().dispatch(FT_SEARCH_COMMAND, output, args);
+            return output.get();
+        });
+    }
+
+    private byte[] toLittleEndianBytes(float[] coordinates) {
+        byte[] vectorBytes = new byte[coordinates.length * Float.BYTES];
+        ByteBuffer.wrap(vectorBytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(coordinates);
+        return vectorBytes;
+    }
+
+    private double parseScore(String value, double fallback) {
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException e) {
+            log.warn("Could not parse vector similarity score '{}'", value);
+            return fallback;
         }
     }
 }

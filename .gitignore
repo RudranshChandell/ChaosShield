@@ -1,4 +1,6 @@
 **/target/
 **/.idea/
 **/*.iml
-**/chaosshield-infra/.env
+**/.env
+!**/.env.example
+*.log
