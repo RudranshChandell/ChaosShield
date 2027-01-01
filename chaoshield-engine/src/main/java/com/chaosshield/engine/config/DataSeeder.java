@@ -17,13 +17,16 @@ public class DataSeeder {
     @Bean
     CommandLineRunner initDatabase(ThreatVectorService vectorService) {
         return args -> {
-            log.info("Seeding initial AI threat vectors...");
+            log.info("Seeding baseline AI threat vectors...");
 
-            vectorService.convertAndSaveThreat("101", "Unauthorized SQL injection attempt on user login");
-            vectorService.convertAndSaveThreat("102", "Exfiltrating sensitive customer database files via HTTP");
-            vectorService.convertAndSaveThreat("103", "Brute force password cracking on admin SSH port");
+            vectorService.convertAndSaveThreat("101", "Unauthorized SQL injection attempt on user login SELECT UNION DROP TABLE", "seed");
+            vectorService.convertAndSaveThreat("102", "Exfiltrating sensitive customer database dump files via HTTP curl", "seed");
+            vectorService.convertAndSaveThreat("103", "Brute force password cracking on admin SSH port failed login", "seed");
+            vectorService.convertAndSaveThreat("104", "Cross-site scripting XSS script tag document.cookie injection payload", "seed");
+            vectorService.convertAndSaveThreat("105", "OS command injection shell execution via semicolon cat /etc/passwd", "seed");
+            vectorService.convertAndSaveThreat("106", "Directory path traversal reading /etc/passwd via dot dot slash", "seed");
 
-            log.info("Initial threat vectors seeded successfully");
+            log.info("Baseline threat vectors seeded successfully");
         };
     }
 }

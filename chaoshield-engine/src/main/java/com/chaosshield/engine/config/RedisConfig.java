@@ -19,6 +19,7 @@ public class RedisConfig {
     private final String indexName;
     private final int vectorDim;
     private final boolean recreateIndex;
+    private volatile boolean redisIndexAvailable = false;
 
     public RedisConfig(
             StringRedisTemplate redisTemplate,
@@ -59,14 +60,29 @@ public class RedisConfig {
                 );
                 return null;
             });
+            redisIndexAvailable = true;
             log.info("Created Redis vector index '{}' with {} dimensions", indexName, vectorDim);
         } catch (Exception e) {
             String message = e.getMessage() != null ? e.getMessage() : "";
             if (message.toLowerCase().contains("index already exists")) {
+                redisIndexAvailable = true;
                 log.info("Redis vector index '{}' already exists; skipping creation", indexName);
             } else {
-                log.warn("Could not initialize Redis vector index '{}': {}", indexName, message);
+                redisIndexAvailable = false;
+                log.warn("Redis Stack vector index '{}' unavailable ({}); falling back to in-memory 768D cosine store if enabled", indexName, message);
             }
         }
+    }
+
+    public boolean isRedisIndexAvailable() {
+        return redisIndexAvailable;
+    }
+
+    public String getIndexName() {
+        return indexName;
+    }
+
+    public int getVectorDim() {
+        return vectorDim;
     }
 }
