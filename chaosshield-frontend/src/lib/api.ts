@@ -70,9 +70,11 @@ export function createClient(baseUrl: string) {
     getSignatures: () => fetchJson<ThreatSignature[]>(`${clean}/api/threats/signatures`),
     getEvents: () => fetchJson<ThreatEventRecord[]>(`${clean}/api/threats/events`),
     evaluate: (prompt: string) =>
-      fetchJson<ThreatEvaluationResult>(
-        `${clean}/api/threats/evaluate?prompt=${encodeURIComponent(prompt)}`
-      ),
+      fetchJson<ThreatEvaluationResult>(`${clean}/api/threats/evaluate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      }),
     search: (type: string) =>
       fetchJson<string[]>(`${clean}/api/threats/search?type=${encodeURIComponent(type)}`),
     addSignature: (attackType: string) =>

@@ -81,6 +81,15 @@ public class ThreatController {
         return threatSearchService.analyzeAndDecide(prompt, automatedDefenseService);
     }
 
+    @PostMapping("/evaluate")
+    public ThreatEvaluationResult evaluateIncomingPost(@RequestBody Map<String, String> body) {
+        String prompt = body == null ? null : body.get("prompt");
+        if (prompt == null || prompt.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Field 'prompt' must not be blank");
+        }
+        return threatSearchService.analyzeAndDecide(prompt, automatedDefenseService);
+    }
+
     @GetMapping("/status")
     public Map<String, Object> status() {
         Map<String, Object> res = new LinkedHashMap<>();
